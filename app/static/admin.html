@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Admin Dashboard</title>
+<style>
+:root{--bg:#f4f6f8;--card:#fff;--text:#1b2733;--muted:#6b7a89;--ok:#1a8f4c;--bad:#c62828;--warn:#d98a00;--line:#dde3ea;--pri:#1f5fbf}
+@media (prefers-color-scheme:dark){:root{--bg:#111820;--card:#1b2631;--text:#e8eef4;--muted:#93a3b3;--line:#2c3a48;--pri:#5b9cff}}
+body{margin:0;font-family:system-ui,sans-serif;background:var(--bg);color:var(--text)}
+header{padding:14px 20px;background:var(--card);border-bottom:1px solid var(--line)} h1{font-size:18px;margin:0}
+main{padding:16px;max-width:1150px;margin:auto}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:14px;overflow-x:auto}
+.stats{display:flex;gap:10px;flex-wrap:wrap}.stat{flex:1;min-width:120px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px}
+.stat b{font-size:22px;display:block}
+nav button{border:1px solid var(--line);background:var(--card);color:var(--text);padding:8px 16px;border-radius:8px;cursor:pointer;margin-right:6px}
+nav button.on{background:var(--pri);color:#fff}
+table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:6px;border-bottom:1px solid var(--line);text-align:left}
+input{padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--text);margin:3px}
+.btn{background:var(--pri);color:#fff;border:0;border-radius:6px;padding:8px 14px;cursor:pointer}
+.del{background:var(--bad);color:#fff;border:0;border-radius:6px;padding:5px 10px;cursor:pointer}
+td img{height:48px;border-radius:6px}.muted{color:var(--muted)}
+</style></head><body>
+<header><h1>🛠 Admin Dashboard</h1></header>
+<main>
+<div class="stats" id="stats"></div><br>
+<nav><button data-t="persons" class="on">Persons</button><button data-t="vehicles">Vehicles</button><button data-t="entries">Entry log</button></nav><br>
+
+<section id="persons">
+ <div class="card"><b>Add person</b><br>
+  <input id="n" placeholder="Full name"><input id="pl" placeholder="Plates (comma separated)"><input id="ds" placeholder="Vehicle note (optional)">
+  <input id="f" type="file" accept="image/*"><button class="btn" onclick="addPerson()">Save</button>
+  <span id="msg" class="muted"></span></div>
+ <div class="card"><table><thead><tr><th>Photo</th><th>Name</th><th>Plates</th><th>Added</th><th></th></tr></thead><tbody id="pt"></tbody></table></div>
+</section>
+<section id="vehicles" hidden><div class="card"><table><thead><tr><th>Plate</th><th>Owner</th><th>Note</th><th></th></tr></thead><tbody id="vt"></tbody></table></div></section>
+<section id="entries" hidden><div class="card"><table><thead><tr><th>#</th><th>Time</th><th>Face</th><th>Plate</th><th>Match</th><th>Decision</th><th>By</th></tr></thead><tbody id="et"></tbody></table></div></section>
+</main>
+<script>
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); // escape text
+const $ = id => document.getElementById(id);                 // shortcut
+const j = u => fetch(u).then(r => r.json());                 // GET json
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => {   // tab switching
+  document.querySelectorAll("nav button").forEach(x => x.classList.toggle("on", x === b));
+  ["persons","vehicles","entries"].forEach(t => $(t).hidden = t !== b.dataset.t);
+});
+async function load(){                                       // fill all tables
+  const s = await j("/api/stats");
+  $("stats").innerHTML = Object.entries(s).map(([k,v]) => `<div class="stat"><b>${v}</b>${k.replace("_"," ")}</div>`).join("");
+  $("pt").innerHTML = (await j("/api/persons")).map(p => `<tr><td><img src="/api/media/faces/${esc(p.face_image)}"></td><td>${esc(p.name)}</td>
+    <td>${esc(p.plates)} <a href="#" onclick="addPlate(${p.id});return false">+ plate</a></td><td>${esc(p.created_at)}</td>
+    <td><button class="del" onclick="delPerson(${p.id})">Delete</button></td></tr>`).join("");
+  $("vt").innerHTML = (await j("/api/vehicles")).map(v => `<tr><td>${esc(v.plate)}</td><td>${esc(v.owner)}</td><td>${esc(v.description)}</td>
+    <td><button class="del" onclick="delVeh(${v.id})">Delete</button></td></tr>`).join("");
+  $("et").innerHTML = (await j("/api/entries?limit=300")).map(e => `<tr><td>${e.id}</td><td>${esc(e.created_at)}</td><td>${esc(e.face_name||"—")}</td>
+    <td>${esc(e.plate_text||"—")}</td><td>${esc(e.match_state)}</td><td>${esc(e.decision||"pending")}</td><td>${esc(e.decided_by||"")}</td></tr>`).join("");
+}
+async function addPerson(){                                  // upload new person
+  const f = $("f").files[0]; if(!$("n").value || !f){ $("msg").textContent="Name and photo are required"; return; }
+  const fd = new FormData(); fd.append("name",$("n").value); fd.append("plates",$("pl").value); fd.append("description",$("ds").value); fd.append("face",f);
+  const r = await fetch("/api/persons",{method:"POST",body:fd});
+  $("msg").textContent = r.ok ? "Saved ✔" : (await r.json()).detail;   // show server error if any
+  if(r.ok){ $("n").value=$("pl").value=$("ds").value=$("f").value=""; load(); }
+}
+async function delPerson(id){ if(confirm("Delete this person, their vehicles and face photo?")){ await fetch("/api/persons/"+id,{method:"DELETE"}); load(); } }
+async function delVeh(id){ if(confirm("Delete this vehicle?")){ await fetch("/api/vehicles/"+id,{method:"DELETE"}); load(); } }
+async function addPlate(id){ const p = prompt("New plate number:"); if(!p) return;
+  const fd = new FormData(); fd.append("plate",p); await fetch(`/api/persons/${id}/vehicles`,{method:"POST",body:fd}); load(); }
+load(); setInterval(load, 10000);                            // refresh every 10 s
+</script></body></html>
